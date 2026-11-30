@@ -1,0 +1,83 @@
+name: Build N60 Pro and RG-X60 Pro 107M
+
+on:
+  push:
+    branches:
+      - build/n60-pro-x60-pro-20261130
+    paths:
+      - 'defconfig/mt7986-n60-pro-x60-pro.config'
+      - '.github/workflows/build-n60-x60-pro.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n60-x60-pro-firmware-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison \
+            build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler \
+            ecj fastjar flex gawk gettext gcc-multilib g++-multilib git gnutls-dev \
+            gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
+            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
+            libncurses-dev libpython3-dev libreadline-dev libssl-dev libtool \
+            libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build \
+            p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip \
+            vim wget xmlto xxd zlib1g-dev zstd
+
+      - name: Update and install feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure N60 Pro and RG-X60 Pro 107M
+        run: |
+          cp defconfig/mt7986-n60-pro-x60-pro.config .config
+          make defconfig
+          grep -E 'CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_(netcore_n60-pro|ruijie_rg-x60-pro-107m)=y' .config
+          grep -E 'CONFIG_PACKAGE_(luci-app-openclash|luci-app-smartdns|smartdns|openvpn-openssl|luci-app-openvpn-server|vlmcsd)=y' .config
+
+      - name: Download sources
+        run: make -j2 download
+
+      - name: Build firmware
+        shell: bash
+        run: |
+          set -o pipefail
+          make -j2 V=s 2>&1 | tee build.log
+
+      - name: Generate checksums
+        if: success()
+        run: |
+          cd bin/targets/mediatek/filogic
+          find . -maxdepth 1 -type f \( -name '*.bin' -o -name '*.itb' -o -name '*.tar' \) -print0 | sort -z | xargs -0 -r sha256sum > sha256sums.txt
+
+      - name: Upload firmware and build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: immortalwrt-n60-pro-rg-x60-pro-107m
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            bin/targets/mediatek/filogic/
+            build.log
+            .config
